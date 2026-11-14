@@ -1,0 +1,30 @@
+# Dependencies and Expo-generated state
+node_modules/
+.expo/
+dist/
+web-build/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Native build output
+android/
+ios/
+*.keystore
+*.jks
+*.p8
+*.p12
+*.mobileprovision
+
+# Logs, caches, and editor/OS files
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
