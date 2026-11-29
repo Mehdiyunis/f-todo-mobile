@@ -138,6 +138,11 @@ export function useTodos(user: User | null, onMessage: SetMessage) {
     };
   }, [ready, user?.id, onMessage]);
 
+  const clear = useCallback(() => {
+    setTodos([]);
+    void AsyncStorage.removeItem(TODO_STORAGE_KEY);
+  }, []);
+
   const save = useCallback(
     async (nextTodos: Todo[]) => {
       const hiddenTodos = user
@@ -173,5 +178,5 @@ export function useTodos(user: User | null, onMessage: SetMessage) {
     user ? !todo.owner || todo.owner === user.id : !todo.owner,
   );
 
-  return { todos: visibleTodos, ready, save };
+  return { todos: visibleTodos, ready, save, clear };
 }

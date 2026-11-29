@@ -8,25 +8,42 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { ArrowLeft } from "lucide-react-native";
 import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import * as WebBrowser from "expo-web-browser";
-import { FloatingActionButton } from "@/components/FloatingActionButton";
+import Constants from "expo-constants";
+import { BottomBar } from "@/components/ui/BottomBar";
+import { DrawerPanel } from "@/components/ui/Drawer/DrawerPanel";
+import { Header } from "@/components/ui/Header";
+import { SidebarToggle } from "@/components/ui/SidebarToggle";
+import { UpdateBanner } from "@/components/ui/UpdateBanner";
+import { MasonryGrid } from "@/components/ui/MasonryGrid";
+import { NoteCard } from "@/components/ui/NoteCard";
+import { NoteEditor } from "@/components/ui/NoteEditor";
+import type { AppView } from "@/components/ui/SegmentedControl";
+import { TasksView } from "@/components/ui/TasksView";
+import { BASE_FOLDERS, TRASH_FOLDER, noteInFolder } from "@/constants/folders";
 import {
   WEEKDAY_LABELS as labels,
-  MONTH_NAMES as months,
+  formatDate,
   formatDuration as duration,
   getDateKey as keyOf,
 } from "@/constants/todo";
-import { supabase as db } from "@/services/supabase";
-import { consumeAuthUrl } from "@/services/auth";
+import { palette, theme } from "@/constants/theme";
+import { APP_VERSION } from "@/constants/version";
+import { useFolders } from "@/hooks/useFolders";
+import { useNotes } from "@/hooks/useNotes";
 import { useTodos } from "@/hooks/useTodos";
+import { supabase as db } from "@/services/supabase";
+import { consumeAuthUrl, deleteAccount as deleteAccountRecord } from "@/services/auth";
 import type { Todo } from "@/types/todo";
 import type { User } from "@supabase/supabase-js";
 
@@ -38,25 +55,52 @@ Notifications.setNotificationHandler({
     shouldShowList: true,
   }),
 });
+
 function TodoScreen() {
+  const insets = useSafeAreaInsets();
+  const statusBarH = insets.top || StatusBar.currentHeight || 0;
+  const [headerTop, setHeaderTop] = useState(10);
   const [user, setUser] = useState<User | null>(null);
-  const [account, setAccount] = useState(false),
-    [login, setLogin] = useState(false),
-    [email, setEmail] = useState(""),
-    [password, setPassword] = useState(""),
-    [name, setName] = useState(""),
-    [message, setMessage] = useState("");
-  const { todos, ready, save } = useTodos(user, setMessage);
-  const [form, setForm] = useState(false),
-    [kind, setKind] = useState<"once" | "daily">("once"),
-    [title, setTitle] = useState(""),
-    [days, setDays] = useState([1, 2, 3, 4, 5, 6, 0]),
-    [time, setTime] = useState("09:00");
-  const [selected, setSelected] = useState<Todo | null>(null),
-    [expanded, setExpanded] = useState(""),
-    [now, setNow] = useState(Date.now());
-  const today = new Date(),
-    todayKey = keyOf(today);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [account, setAccount] = useState(false);
+  const [login, setLogin] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [message, setMessage] = useState("");
+  const { todos, ready, save, clear: clearTodos } = useTodos(user, setMessage);
+  const {
+    notes,
+    addNote,
+    updateNote,
+    deleteNote: deleteNoteRecord,
+    restoreNote,
+    deleteNotePermanently,
+    clear: clearNotes,
+  } = useNotes();
+  const { folders, addFolder, clear: clearFolders } = useFolders();
+
+  const [view, setView] = useState<AppView>("notes");
+  const [folder, setFolder] = useState("All");
+  const [gridView, setGridView] = useState(true);
+  const [query, setQuery] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [drawer, setDrawer] = useState(false);
+  const [sortAlphabetical, setSortAlphabetical] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  const [form, setForm] = useState(false);
+  const [kind, setKind] = useState<"once" | "daily">("once");
+  const [title, setTitle] = useState("");
+  const [days, setDays] = useState([1, 2, 3, 4, 5, 6, 0]);
+  const [time, setTime] = useState("09:00");
+  const [selected, setSelected] = useState<Todo | null>(null);
+  const [now, setNow] = useState(Date.now());
+
+  const today = new Date();
+  const todayKey = keyOf(today);
   const daily = useMemo(
     () =>
       todos.filter(
@@ -93,31 +137,56 @@ function TodoScreen() {
     }
     return out;
   }, [todos, todayKey]);
+
+  const editingNote = notes.find((note) => note.id === editingId) ?? null;
+  const folderCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const name of [...BASE_FOLDERS, ...folders])
+      counts[name] = notes.filter((note) => noteInFolder(note, name)).length;
+    return counts;
+  }, [notes, folders]);
+  const visibleNotes = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase();
+    return notes
+      .filter(
+        (note) =>
+          noteInFolder(note, folder) &&
+          (!needle ||
+            `${note.title} ${note.body}`.toLocaleLowerCase().includes(needle)),
+      )
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }, [notes, folder, query]);
+  const sortedDaily = sortAlphabetical
+    ? [...daily].sort((a, b) => a.title.localeCompare(b.title))
+    : daily;
+  const sortedOnce = sortAlphabetical
+    ? [...once].sort((a, b) => a.title.localeCompare(b.title))
+    : once;
+
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
   useEffect(() => {
-    if (db) {
-      db.auth
-        .getSession()
-        .then(({ data }) => setUser(data.session?.user ?? null));
-      const {
-        data: { subscription },
-      } = db.auth.onAuthStateChange((_e, s) => setUser(s?.user ?? null));
-      const link = Linking.addEventListener("url", ({ url }) => {
-        void consumeAuthUrl(url, db).then((e) => {
-          if (e) setMessage(e.message);
-        });
+    if (!db) return;
+    db.auth
+      .getSession()
+      .then(({ data }) => setUser(data.session?.user ?? null));
+    const {
+      data: { subscription },
+    } = db.auth.onAuthStateChange((_e, s) => setUser(s?.user ?? null));
+    const link = Linking.addEventListener("url", ({ url }) => {
+      void consumeAuthUrl(url, db).then((e) => {
+        if (e) setMessage(e.message);
       });
-      void Linking.getInitialURL().then((u) => {
-        if (u) void consumeAuthUrl(u, db);
-      });
-      return () => {
-        subscription.unsubscribe();
-        link.remove();
-      };
-    }
+    });
+    void Linking.getInitialURL().then((u) => {
+      if (u) void consumeAuthUrl(u, db);
+    });
+    return () => {
+      subscription.unsubscribe();
+      link.remove();
+    };
   }, []);
   useEffect(() => {
     if (Platform.OS === "android") {
@@ -126,18 +195,18 @@ function TodoScreen() {
         description: "Gündəlik todo xatırlatmaları",
         importance: Notifications.AndroidImportance.DEFAULT,
         vibrationPattern: [0, 250, 250, 250],
-        lightColor: "#687b5d",
+        lightColor: palette.accent,
         sound: "default",
         enableVibrate: true,
         enableLights: true,
         showBadge: true,
-        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+        lockscreenVisibility:
+          Notifications.AndroidNotificationVisibility.PRIVATE,
         bypassDnd: false,
-      }).catch((error) => {
-        console.warn("Bildiriş kanalı yaradılmadı:", error);
-      });
+      }).catch((error) => console.warn("Bildiriş kanalı yaradılmadı:", error));
     }
   }, []);
+
   function seconds(t: Todo) {
     return (
       (t.elapsed[todayKey] ?? 0) +
@@ -166,8 +235,8 @@ function TodoScreen() {
       todos.map((x) => {
         if (x.id !== t.id) return x;
         if (action === "start") return { ...x, activeSince: end };
-        const start = x.activeSince ?? end,
-          delta = Math.floor((end - start) / 1000);
+        const start = x.activeSince ?? end;
+        const delta = Math.floor((end - start) / 1000);
         return {
           ...x,
           elapsed: {
@@ -178,6 +247,9 @@ function TodoScreen() {
         };
       }),
     );
+  }
+  function elapsed(t: Todo, date = todayKey) {
+    return seconds(t) + ((t.elapsed[date] ?? 0) - (t.elapsed[todayKey] ?? 0));
   }
   async function create() {
     if (!title.trim()) return;
@@ -249,269 +321,412 @@ function TodoScreen() {
     );
   }
   async function googleAuth() {
-    if (!db) {
-      setMessage("Supabase bağlantısı yoxdur.");
-      return;
-    }
-    const redirect = Linking.createURL("auth/callback");
-    const { data, error } = await db.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: redirect, skipBrowserRedirect: true },
-    });
-    if (error || !data.url) {
-      setMessage(error?.message ?? "Google girişi alınmadı.");
-      return;
-    }
-    const result = await WebBrowser.openAuthSessionAsync(data.url, redirect);
-    if (result.type === "success") {
-      const e = await consumeAuthUrl(result.url, db);
-      setMessage(e?.message ?? "Uğurla daxil oldunuz.");
+    setGoogleLoading(true);
+    try {
+      if (!db) {
+        setMessage("Supabase bağlantısı yoxdur.");
+        return;
+      }
+      if (Platform.OS !== "web") {
+        if (Constants.appOwnership === "expo") {
+          setMessage(
+            "Native Google Sign-In Expo Go-da işləmir. Quraşdırılmış build APK-ni açın.",
+          );
+          return;
+        }
+        let googleSignIn: typeof import("@react-native-google-signin/google-signin");
+        try {
+          googleSignIn = require("@react-native-google-signin/google-signin");
+        } catch (nativeModuleError) {
+          console.error(
+            "Google Sign-In native module unavailable:",
+            nativeModuleError,
+          );
+          setMessage(
+            "Bu tətbiq build-ində Google Sign-In modulu yoxdur. Development APK-ni yenidən build edib quraşdırın.",
+          );
+          return;
+        }
+        const { GoogleSignin } = googleSignIn;
+        await GoogleSignin.hasPlayServices();
+        const res = await GoogleSignin.signIn();
+        if (res.type === "cancelled") return;
+        const idToken = res.data?.idToken ?? (res as any).idToken;
+        if (!idToken)
+          throw new Error(
+            "Google ID token alınmadı. Web client ID-ni yoxlayın.",
+          );
+        const { error } = await db.auth.signInWithIdToken({
+          provider: "google",
+          token: idToken,
+        });
+        if (error) throw error;
+        setMessage("Uğurla daxil oldunuz.");
+        return;
+      }
+      const redirectTo = Linking.createURL("auth/callback");
+      const { data, error } = await db.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo, skipBrowserRedirect: true },
+      });
+      if (error || !data?.url) {
+        setMessage(error?.message ?? "Google girişi alınmadı.");
+        return;
+      }
+      const result = await WebBrowser.openAuthSessionAsync(
+        data.url,
+        redirectTo,
+      );
+      if (result.type === "success") {
+        const authError = await consumeAuthUrl(result.url, db);
+        if (authError) {
+          setMessage(authError.message);
+          return;
+        }
+        const { data: sessionData } = await db.auth.getSession();
+        setUser(sessionData.session?.user ?? null);
+        setMessage(
+          sessionData.session
+            ? "Uğurla daxil oldunuz."
+            : "Giriş təsdiqləndi, amma session yaradılmadı.",
+        );
+      } else if (result.type === "cancel" || result.type === "dismiss")
+        setMessage("Google girişi ləğv edildi.");
+    } catch (error) {
+      if (Platform.OS !== "web" && Constants.appOwnership !== "expo") {
+        const code = (error as { code?: string })?.code;
+        if (code === "SIGN_IN_CANCELLED") return;
+        if (code === "IN_PROGRESS") {
+          setMessage("Google girişi artıq davam edir.");
+          return;
+        }
+        if (code === "PLAY_SERVICES_NOT_AVAILABLE") {
+          setMessage("Google Play Services mövcud deyil və ya yenilənməlidir.");
+          return;
+        }
+      }
+      setMessage(
+        error instanceof Error ? error.message : "Google girişi alınmadı.",
+      );
+    } finally {
+      setGoogleLoading(false);
     }
   }
-  const dateText = `${today.getDate()} ${months[today.getMonth()]}, ${["Bazar", "Bazar ertəsi", "Çərşənbə axşamı", "Çərşənbə", "Cümə axşamı", "Cümə", "Şənbə"][today.getDay()]}`;
-  function panel(
-    label: string,
-    sub: string,
-    list: Todo[],
-    k: "daily" | "once",
-  ) {
-    return (
-      <View style={s.panel}>
-        <View style={s.panelHead}>
-          <Text style={[s.symbol, k === "once" && s.warm]}>
-            {k === "daily" ? "◷" : "☷"}
-          </Text>
-          <View style={{ flex: 1 }}>
-            <Text style={s.panelTitle}>{label}</Text>
-            <Text style={s.sub}>{sub}</Text>
-          </View>
-          <Text style={s.count}>{list.length}</Text>
-        </View>
-        {list.length ? (
-          list.map((t) => (
-            <View key={t.id} style={s.rowWrap}>
-              <View style={s.row}>
-                <Pressable
-                  style={[s.check, t.doneDates.includes(todayKey) && s.checked]}
-                  onPress={() => toggle(t)}
-                >
-                  <Text style={s.checkmark}>
-                    {t.doneDates.includes(todayKey) ? "✓" : ""}
-                  </Text>
-                </Pressable>
-                <Pressable style={{ flex: 1 }} onPress={() => setSelected(t)}>
-                  <Text
-                    style={[s.todo, t.doneDates.includes(todayKey) && s.done]}
-                  >
-                    {t.title}
-                  </Text>
-                </Pressable>
-                {k === "daily" && <Text style={s.time}>◷ {t.time}</Text>}
-                <Pressable onPress={() => setSelected(t)}>
-                  <Text style={s.arrow}>›</Text>
-                </Pressable>
-              </View>
-              {k === "daily" && (
-                <View style={s.timerRow}>
-                  <Text style={s.elapsed}>{duration(seconds(t))}</Text>
-                  <Pressable
-                    style={s.timer}
-                    onPress={() => timer(t, t.activeSince ? "pause" : "start")}
-                  >
-                    <Text style={s.timerText}>
-                      {t.activeSince ? "Ⅱ Pauza" : "▶ Başla"}
-                    </Text>
-                  </Pressable>
-                  {t.activeSince && (
-                    <Pressable
-                      style={[s.timer, s.stop]}
-                      onPress={() => timer(t, "stop")}
-                    >
-                      <Text style={[s.timerText, { color: "#a56e4d" }]}>
-                        ■ Dayandır
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
-              )}
-            </View>
-          ))
-        ) : (
-          <View style={s.empty}>
-            <Text style={s.emptyText}>
-              {k === "daily"
-                ? "Bu gün üçün təkrarlanan iş yoxdur."
-                : "Siyahın hələ boşdur."}
-            </Text>
-            <Pressable
-              onPress={() => {
-                setKind(k);
-                setForm(true);
-              }}
-            >
-              <Text style={s.addText}>
-                + {k === "daily" ? "Gündəlik əlavə et" : "İlk todonu yarat"}
-              </Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
+  async function handleDeleteAccount() {
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      const error = await deleteAccountRecord(db);
+      if (error) {
+        setDeleteError(error);
+        return;
+      }
+      clearTodos();
+      clearNotes();
+      clearFolders();
+      setDeleteConfirm(false);
+      setAccount(false);
+      setMessage("Hesabın silindi.");
+    } catch {
+      setDeleteError("Hesab silinərkən xəta baş verdi.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function handleCreate() {
+    if (view === "notes") {
+      const custom =
+        folder !== "All" &&
+        folder !== "Uncategorized" &&
+        folder !== TRASH_FOLDER
+          ? folder
+          : undefined;
+      setEditingId(addNote(custom).id);
+    } else {
+      setKind("once");
+      setForm(true);
+    }
+  }
+  function createFolder() {
+    Alert.prompt(
+      "Yeni qovluq",
+      "Qovluq adını daxil edin",
+      [
+        { text: "Ləğv et", style: "cancel" },
+        {
+          text: "Yarat",
+          onPress: (value) => {
+            const name = value?.trim();
+            if (!name) return;
+            if (BASE_FOLDERS.includes(name) || !addFolder(name)) {
+              setMessage("Bu qovluq artıq var.");
+              return;
+            }
+            setFolder(name);
+            setView("notes");
+          },
+        },
+      ],
+      "plain-text",
+      "Yeni qovluq",
     );
   }
-  if (!ready)
+
+  if (!ready) {
     return (
       <SafeAreaView style={s.safe}>
         <View style={s.center}>
-          <Image source={require("../../f-square.png")} style={s.loadingLogo} resizeMode="contain" />
-          <Text style={s.brand}>F-todo yüklənir…</Text>
+          <Image
+            source={require("../../f-square.png")}
+            style={s.loadingLogo}
+            resizeMode="contain"
+          />
+          <Text style={[s.heroTitle, { fontSize: 18 }]}>F-todo yüklənir…</Text>
         </View>
       </SafeAreaView>
     );
+  }
+
   return (
     <SafeAreaView style={s.safe}>
-      <View style={s.header}>
-        <Image source={require("../../f-square.png")} style={s.brandMark} resizeMode="contain" />
-        <Pressable
-          onPress={() => {
-            setAccount(!account);
-            setMessage("");
-          }}
-        >
-          <Text style={s.account}>{user ? "Hesab" : "Daxil ol"}</Text>
-        </Pressable>
-      </View>
-      {account ? (
-        <ScrollView contentContainerStyle={s.accountPage}>
-          <Text style={s.kicker}>F-TODO / HESAB</Text>
-          <Text style={s.heroTitle}>
-            {user ? "Hesabın" : login ? "Xoş gəldin" : "Hesab yarat"}
-          </Text>
-          {user ? (
-            <>
-              <Text style={s.sub}>{user.email}</Text>
-              <Pressable style={s.primary} onPress={() => db?.auth.signOut()}>
-                <Text style={s.primaryText}>Hesabdan çıx</Text>
-              </Pressable>
-            </>
-          ) : (
-            <>
-              <Text style={s.sub}>
-                Todo-larını cihazlar arasında sinxronlaşdır.
-              </Text>
-              <Pressable style={s.google} onPress={googleAuth}>
-                <Text style={s.googleText}>Google ilə davam et</Text>
-              </Pressable>
-              <Text style={s.or}>və ya e-poçt ilə</Text>
-              {!login && (
-                <>
-                  <Text style={s.label}>Ad</Text>
-                  <TextInput
-                    style={s.input}
-                    value={name}
-                    onChangeText={setName}
-                    placeholder="Adın"
-                  />
-                </>
-              )}
-              <Text style={s.label}>E-poçt</Text>
-              <TextInput
-                style={s.input}
-                value={email}
-                onChangeText={setEmail}
-                autoCapitalize="none"
-                keyboardType="email-address"
-                placeholder="sen@example.com"
-              />
-              <Text style={s.label}>Şifrə</Text>
-              <TextInput
-                style={s.input}
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry
-                placeholder="Şifrə"
-              />
-              <Pressable style={s.primary} onPress={emailAuth}>
-                <Text style={s.primaryText}>
-                  {login ? "Daxil ol" : "Hesab yarat"}
-                </Text>
-              </Pressable>
-              <Pressable onPress={() => setLogin(!login)}>
-                <Text style={s.switch}>
-                  {login
-                    ? "Yeni istifadəçisən? Hesab yarat"
-                    : "Hesabın var? Daxil ol"}
-                </Text>
-              </Pressable>
-              {message ? <Text style={s.message}>{message}</Text> : null}
-            </>
-          )}
-        </ScrollView>
-      ) : (
-        <ScrollView contentContainerStyle={s.content}>
-          {message ? <Text style={s.message}>{message}</Text> : null}
-          <View style={s.dateLine}>
-            <Text style={s.dateText}>▦ {dateText}</Text>
-            <Text style={s.today}>BU GÜN</Text>
+      {!account ? (
+        <>
+          <Header
+            view={view}
+            onViewChange={setView}
+            gridView={gridView}
+            onToggleView={() => setGridView(!gridView)}
+            onSort={() => setSortAlphabetical(!sortAlphabetical)}
+            onHeaderLayout={(top) => setHeaderTop(top - statusBarH)}
+          />
+          <View style={[s.sidebarToggle, { top: statusBarH + headerTop }]}>
+            <SidebarToggle onPress={() => setDrawer(!drawer)} />
           </View>
-          {panel("Gündəlik", "Hər günün kiçik addımları", daily, "daily")}
-          {panel("Vaxtsız", "Öz vaxtında tamamla", once, "once")}
-          {history.length > 0 && (
-            <View style={s.history}>
-              <Text style={s.kicker}>ƏVVƏLKİ GÜNLƏR</Text>
-              {history.map((k) => {
-                const d = new Date(k + "T12:00:00"),
-                  items = todos.filter(
-                    (t) =>
-                      t.kind === "daily" &&
-                      t.createdAt.slice(0, 10) <= k &&
-                      t.days.includes(d.getDay()),
-                  );
-                return (
-                  <View key={k}>
+        </>
+      ) : null}
+      <KeyboardAvoidingView
+        style={s.flex}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        {account ? (
+          <ScrollView
+            contentContainerStyle={s.accountPage}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Pressable
+              onPress={() => setAccount(false)}
+              style={s.backIconButton}
+              accessibilityRole="button"
+            >
+              <ArrowLeft size={28} color={palette.accent} strokeWidth={2.5} />
+            </Pressable>
+            <Text style={s.heroTitle}>
+              {user ? "Hesabın" : login ? "Xoş gəldin" : "Hesab yarat"}
+            </Text>
+            {user ? (
+              <>
+                <Text style={s.sub}>{user.email}</Text>
+                <Text style={s.versionText}>Versiya {APP_VERSION}</Text>
+                <Pressable style={s.primary} onPress={() => db?.auth.signOut()}>
+                  <Text style={s.primaryText}>Hesabdan çıx</Text>
+                </Pressable>
+                <Text style={s.dangerLabel}>TƏHLÜKƏLİ ZONA</Text>
+                <Pressable
+                  style={s.dangerButton}
+                  onPress={() => {
+                    setDeleteError("");
+                    setDeleteConfirm(true);
+                  }}
+                >
+                  <Text style={s.dangerButtonText}>Hesabımı sil</Text>
+                </Pressable>
+                {deleteConfirm ? (
+                  <View style={s.confirmBox}>
+                    <Text style={s.sub}>
+                      Bu əməliyyat geri qaytarıla bilməz. Hesabın və bütün
+                      məlumatların silinəcək.
+                    </Text>
                     <Pressable
-                      style={s.historyRow}
-                      onPress={() => setExpanded(expanded === k ? "" : k)}
+                      style={[s.dangerButton, s.dangerSolid]}
+                      onPress={handleDeleteAccount}
+                      disabled={deleting}
                     >
-                      <Text style={s.historyDate}>
-                        {d.getDate()} {months[d.getMonth()]}
-                      </Text>
-                      <Text style={s.sub}>
-                        {items.filter((t) => t.doneDates.includes(k)).length}/
-                        {items.length} tamamlandı {expanded === k ? "⌃" : "⌄"}
+                      <Text style={s.dangerSolidText}>
+                        {deleting ? "Silinir…" : "Bəli, hesabımı sil"}
                       </Text>
                     </Pressable>
-                    {expanded === k &&
-                      items.map((t) => (
-                        <View style={s.historyTask} key={t.id}>
-                          <Pressable
-                            style={[
-                              s.check,
-                              t.doneDates.includes(k) && s.checked,
-                            ]}
-                            onPress={() => toggle(t, k)}
-                          >
-                            <Text style={s.checkmark}>
-                              {t.doneDates.includes(k) ? "✓" : ""}
-                            </Text>
-                          </Pressable>
-                          <Text style={s.todo}>{t.title}</Text>
-                        </View>
-                      ))}
+                    <Pressable
+                      style={s.confirmCancel}
+                      onPress={() => setDeleteConfirm(false)}
+                      disabled={deleting}
+                    >
+                      <Text style={s.link}>Ləğv et</Text>
+                    </Pressable>
                   </View>
-                );
-              })}
-            </View>
-          )}
-        </ScrollView>
-      )}
-      {!account && (
-        <FloatingActionButton
-          onPress={() => {
-            setKind("once");
-            setForm(true);
-          }}
-        />
-      )}
+                ) : null}
+                {deleteError ? (
+                  <Text style={s.deleteError}>{deleteError}</Text>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <Pressable
+                  style={s.google}
+                  onPress={googleAuth}
+                  disabled={googleLoading}
+                >
+                  <Text style={s.primaryText}>Google ilə davam et</Text>
+                </Pressable>
+                <Text style={s.or}>və ya e-poçt ilə</Text>
+                {!login && (
+                  <>
+                    <Text style={s.label}>Ad</Text>
+                    <TextInput
+                      style={s.input}
+                      value={name}
+                      onChangeText={setName}
+                      placeholder="Adın"
+                      placeholderTextColor={palette.textSecondary}
+                    />
+                  </>
+                )}
+                <Text style={s.label}>E-poçt</Text>
+                <TextInput
+                  style={s.input}
+                  value={email}
+                  onChangeText={setEmail}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  placeholder="sen@example.com"
+                  placeholderTextColor={palette.textSecondary}
+                />
+                <Text style={s.label}>Şifrə</Text>
+                <TextInput
+                  style={s.input}
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                  placeholder="Şifrə"
+                  placeholderTextColor={palette.textSecondary}
+                />
+                <Pressable style={s.primary} onPress={emailAuth}>
+                  <Text style={s.primaryText}>
+                    {login ? "Daxil ol" : "Hesab yarat"}
+                  </Text>
+                </Pressable>
+                <Pressable onPress={() => setLogin(!login)} style={s.back}>
+                  <Text style={s.link}>
+                    {login
+                      ? "Yeni istifadəçisən? Hesab yarat"
+                      : "Hesabın var? Daxil ol"}
+                  </Text>
+                </Pressable>
+                {message ? <Text style={s.message}>{message}</Text> : null}
+              </>
+            )}
+          </ScrollView>
+        ) : (
+          <>
+            {message ? <Text style={s.message}>{message}</Text> : null}
+            {view === "notes" ? (
+              <ScrollView
+                style={s.scroll}
+                contentContainerStyle={s.notesContent}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Text style={s.pageTitle}>{folder}</Text>
+                <MasonryGrid listView={!gridView}>
+                  {visibleNotes.map((note) => (
+                    <NoteCard
+                      key={note.id}
+                      note={note}
+                      onOpen={(n) => setEditingId(n.id)}
+                    />
+                  ))}
+                </MasonryGrid>
+              </ScrollView>
+            ) : (
+              <TasksView
+                todos={todos}
+                dailyTodos={sortedDaily}
+                onceTodos={sortedOnce}
+                previousDays={history}
+                today={today}
+                todayKey={todayKey}
+                query={query}
+                elapsed={elapsed}
+                onCreate={() => {
+                  setKind("once");
+                  setForm(true);
+                }}
+                onToggleDone={toggle}
+                onOpenDetails={setSelected}
+              />
+            )}
+            <BottomBar
+              query={query}
+              onQueryChange={setQuery}
+              onCreate={handleCreate}
+              createLabel={view === "notes" ? "Yeni qeyd" : "Yeni tapşırıq"}
+            />
+          </>
+        )}
+      </KeyboardAvoidingView>
+
+      <DrawerPanel
+        visible={drawer}
+        onClose={() => setDrawer(false)}
+        folders={[...BASE_FOLDERS, ...folders]}
+        counts={folderCounts}
+        selected={folder}
+        onSelectFolder={(name) => {
+          setFolder(name);
+          setView("notes");
+          setDrawer(false);
+        }}
+        onNewFolder={() => {
+          createFolder();
+          setDrawer(false);
+        }}
+        email={user?.email ?? null}
+        onLogin={() => {
+          setLogin(true);
+          setAccount(true);
+          setDrawer(false);
+        }}
+        onSignup={() => {
+          setLogin(false);
+          setAccount(true);
+          setDrawer(false);
+        }}
+        onSignOut={() => {
+          void db?.auth.signOut();
+          setDrawer(false);
+        }}
+        onAccount={() => {
+          setAccount(true);
+          setDrawer(false);
+        }}
+        onSort={() => {
+          setSortAlphabetical(!sortAlphabetical);
+          setDrawer(false);
+        }}
+        onToggleView={() => {
+          setGridView(!gridView);
+          setDrawer(false);
+        }}
+      />
+
+      <NoteEditor
+        note={editingNote}
+        onChange={updateNote}
+        onDelete={deleteNoteRecord}
+        onRestore={restoreNote}
+        onDeletePermanently={deleteNotePermanently}
+        onClose={() => setEditingId(null)}
+      />
+
       <Modal
         visible={form}
         transparent
@@ -522,13 +737,15 @@ function TodoScreen() {
           style={s.shade}
           behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
-          <ScrollView contentContainerStyle={s.modalScroll}>
+          <ScrollView
+            contentContainerStyle={s.modalScroll}
+            keyboardShouldPersistTaps="handled"
+          >
             <View style={s.card}>
               <Pressable style={s.close} onPress={() => setForm(false)}>
                 <Text style={s.closeText}>×</Text>
               </Pressable>
-              <Text style={s.kicker}>f. YENİ TODO</Text>
-              <Text style={s.modalTitle}>Bir işə yer aç.</Text>
+              <Text style={s.heroTitle}>Bir işə yer aç.</Text>
               <Text style={s.sub}>
                 Fikrini yaz, qalanını zamanla həll edərik.
               </Text>
@@ -538,6 +755,7 @@ function TodoScreen() {
                 value={title}
                 onChangeText={setTitle}
                 placeholder="Məsələn, kitabın 10 səhifəsini oxu"
+                placeholderTextColor={palette.textSecondary}
                 maxLength={120}
               />
               <Text style={s.label}>Təkrarlanma</Text>
@@ -550,11 +768,6 @@ function TodoScreen() {
                   >
                     <Text style={s.choiceTitle}>
                       {k === "once" ? "Vaxtsız" : "Gündəlik"}
-                    </Text>
-                    <Text style={s.sub}>
-                      {k === "once"
-                        ? "Bir dəfəlik siyahıda qalsın"
-                        : "Seçdiyin günlərdə təkrarlansın"}
                     </Text>
                   </Pressable>
                 ))}
@@ -578,10 +791,7 @@ function TodoScreen() {
                         }
                       >
                         <Text
-                          style={{
-                            color: days.includes(i) ? "#526448" : "#858980",
-                            fontSize: 10,
-                          }}
+                          style={[s.dayText, days.includes(i) && s.dayTextOn]}
                         >
                           {x}
                         </Text>
@@ -594,40 +804,57 @@ function TodoScreen() {
                     value={time}
                     onChangeText={setTime}
                     placeholder="09:00"
+                    placeholderTextColor={palette.textSecondary}
                   />
                 </>
               )}
               <Pressable style={s.primary} onPress={create}>
-                <Text style={s.primaryText}>Yadda saxla →</Text>
+                <Text style={s.primaryText}>Yadda saxla</Text>
               </Pressable>
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
+
       <Modal
         visible={!!selected}
         transparent
         animationType="fade"
         onRequestClose={() => setSelected(null)}
       >
-        <View style={s.shade}>
+        <View style={s.shadeCenter}>
           <View style={s.detail}>
             <Pressable style={s.close} onPress={() => setSelected(null)}>
               <Text style={s.closeText}>×</Text>
             </Pressable>
-            <Text style={s.kicker}>
-              {selected?.kind === "daily" ? "GÜNDƏLİK TODO" : "VAXTSIZ TODO"}
-            </Text>
-            <Text style={s.modalTitle}>{selected?.title}</Text>
-            <Text style={s.sub}>Bu gün fokus vaxtı</Text>
+            <Text style={s.heroTitle}>{selected?.title}</Text>
+            {selected?.kind === "daily" && (
+              <Text style={s.sub}>Xatırlatma · {selected.time}</Text>
+            )}
             <Text style={s.duration}>
               {selected ? duration(seconds(selected)) : "00:00:00"}
             </Text>
             {selected?.kind === "daily" && (
-              <Text style={s.sub}>
-                Xatırlatma · {selected.time} ·{" "}
-                {selected.days.map((d) => labels[d]).join(", ")}
-              </Text>
+              <View style={s.timerRow}>
+                <Pressable
+                  style={s.timer}
+                  onPress={() =>
+                    timer(selected, selected.activeSince ? "pause" : "start")
+                  }
+                >
+                  <Text style={s.timerText}>
+                    {selected.activeSince ? "Pauza" : "Başla"}
+                  </Text>
+                </Pressable>
+                {!!selected.activeSince && (
+                  <Pressable
+                    style={s.timer}
+                    onPress={() => timer(selected, "stop")}
+                  >
+                    <Text style={s.timerText}>Dayandır</Text>
+                  </Pressable>
+                )}
+              </View>
             )}
             <Pressable
               style={s.delete}
@@ -653,13 +880,12 @@ function TodoScreen() {
                 ])
               }
             >
-              <Text style={{ color: "#b6765e", fontWeight: "700" }}>
-                Todonu sil
-              </Text>
+              <Text style={s.deleteText}>Todonu sil</Text>
             </Pressable>
           </View>
         </View>
       </Modal>
+      <UpdateBanner />
     </SafeAreaView>
   );
 }
@@ -667,269 +893,170 @@ function TodoScreen() {
 export default TodoScreen;
 
 const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#f7f7f3" },
+  safe: { flex: 1, backgroundColor: palette.background },
+  flex: { flex: 1 },
+  sidebarToggle: { position: "absolute", left: 15, width: 48, height: 48, zIndex: 100, elevation: 100 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  header: {
-    height: 50,
-    marginHorizontal: 20,
-    borderBottomWidth: 1,
-    borderColor: "#e7e7df",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  brand: { fontSize: 17, fontWeight: "700", color: "#292d26" },
   loadingLogo: { width: 88, height: 88, marginBottom: 18 },
-  brandMark: {
-    width: 27,
-    height: 27,
-    borderRadius: 9,
-  },
-  account: { color: "#526448", fontWeight: "700", fontSize: 14 },
-  content: { paddingHorizontal: 20, paddingTop: 5, paddingBottom: 80 },
-  hero: { paddingTop: 32, paddingBottom: 22 },
-  kicker: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1.4,
-    color: "#7b8a70",
+  scroll: { flex: 1 },
+  notesContent: { paddingHorizontal: theme.spacing.screen, paddingBottom: 132 },
+  pageTitle: {
+    color: palette.textPrimary,
+    fontSize: 22,
+    fontWeight: "700",
+    marginTop: 18,
+    marginBottom: 18,
   },
   heroTitle: {
-    fontSize: 36,
-    lineHeight: 42,
+    color: palette.textPrimary,
+    fontSize: 28,
     fontWeight: "700",
-    letterSpacing: -1.2,
-    color: "#292d26",
-    marginTop: 10,
+    marginTop: 12,
   },
-  sub: { color: "#858980", fontSize: 12, lineHeight: 18, marginTop: 5 },
-  primary: {
-    backgroundColor: "#687b5d",
-    borderRadius: 7,
-    minHeight: 46,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 17,
-  },
-  primaryText: { color: "#fff", fontWeight: "700", fontSize: 14 },
-  dateLine: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginBottom: 12,
-  },
-  dateText: { fontSize: 13, color: "#555b50", fontWeight: "600" },
-  today: {
-    backgroundColor: "#e9eee4",
-    color: "#607454",
-    fontSize: 9,
-    overflow: "hidden",
-    borderRadius: 5,
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-    fontWeight: "800",
-  },
-  panel: {
-    backgroundColor: "#fff",
-    borderRadius: 11,
-    borderWidth: 1,
-    borderColor: "#e6e6de",
-    padding: 15,
-    marginBottom: 13,
-  },
-  panelHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
-    paddingBottom: 13,
-    borderBottomWidth: 1,
-    borderColor: "#eeeee8",
-  },
-  symbol: {
-    width: 38,
-    height: 38,
-    textAlign: "center",
-    textAlignVertical: "center",
-    borderRadius: 9,
-    overflow: "hidden",
-    backgroundColor: "#edf1e9",
-    color: "#687b5d",
-    fontSize: 21,
-  },
-  warm: { backgroundColor: "#f7eee7", color: "#a56e4d" },
-  panelTitle: { fontSize: 16, fontWeight: "700", color: "#2f332d" },
-  count: {
-    fontSize: 11,
-    color: "#757a70",
-    backgroundColor: "#f1f2ed",
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 12,
-    overflow: "hidden",
-  },
-  rowWrap: {
-    paddingTop: 11,
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-    borderColor: "#f0f0ea",
-  },
-  row: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: 8 },
-  check: {
-    width: 22,
-    height: 22,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    borderColor: "#c9cfc1",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  checked: { backgroundColor: "#718467", borderColor: "#718467" },
-  checkmark: { color: "#fff", fontSize: 13, fontWeight: "800" },
-  todo: { flexShrink: 1, color: "#41463e", fontSize: 14, lineHeight: 19 },
-  done: { color: "#9b9e96", textDecorationLine: "line-through" },
-  time: { fontSize: 11, color: "#899080" },
-  arrow: { fontSize: 26, lineHeight: 27, color: "#8d9485" },
-  timerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    marginTop: 8,
-    paddingLeft: 30,
-  },
-  elapsed: {
-    color: "#657357",
-    fontSize: 12,
-    fontWeight: "700",
-    marginRight: "auto",
-    fontVariant: ["tabular-nums"],
-  },
-  timer: {
-    backgroundColor: "#edf1e9",
-    paddingHorizontal: 9,
-    paddingVertical: 7,
-    borderRadius: 5,
-  },
-  timerText: { color: "#526448", fontSize: 10, fontWeight: "700" },
-  stop: { backgroundColor: "#f7eee7" },
-  empty: { minHeight: 120, alignItems: "center", justifyContent: "center" },
-  emptyText: { fontSize: 12, color: "#858980", marginBottom: 9 },
-  addText: { fontSize: 12, color: "#607454", fontWeight: "700" },
-  history: { marginTop: 20 },
-  historyRow: {
-    minHeight: 48,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderBottomWidth: 1,
-    borderColor: "#e7e7df",
-  },
-  historyDate: { fontSize: 13, fontWeight: "600", color: "#52574e" },
-  historyTask: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-    padding: 10,
-    backgroundColor: "#fff",
-  },
-  accountPage: { padding: 24, paddingTop: 32 },
-  label: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#5d6258",
-    marginTop: 16,
-    marginBottom: 7,
-  },
-  input: {
-    height: 45,
-    backgroundColor: "#fff",
-    borderWidth: 1,
-    borderColor: "#e5e4dc",
-    borderRadius: 6,
-    paddingHorizontal: 12,
-    color: "#343830",
-    fontSize: 13,
-  },
-  google: {
-    height: 44,
-    borderWidth: 1,
-    borderColor: "#deded7",
-    backgroundColor: "#fff",
-    borderRadius: 6,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 18,
-  },
-  googleText: { fontSize: 13, fontWeight: "700", color: "#383d35" },
-  or: { textAlign: "center", color: "#999c93", fontSize: 11, marginTop: 12 },
-  switch: {
-    textAlign: "center",
-    color: "#526448",
-    fontWeight: "700",
-    marginTop: 17,
-    fontSize: 12,
+  sub: {
+    color: palette.textSecondary,
+    fontSize: 14,
+    marginTop: 6,
+    lineHeight: 20,
   },
   message: {
-    color: "#526448",
-    backgroundColor: "#edf1e9",
-    padding: 11,
-    borderRadius: 5,
-    lineHeight: 18,
-    marginTop: 14,
+    color: palette.textPrimary,
+    backgroundColor: palette.surfaceElevated,
+    padding: 12,
+    borderRadius: 14,
+    marginHorizontal: 16,
+    marginTop: 8,
+    fontSize: 13,
+  },
+  label: {
+    color: palette.textSecondary,
     fontSize: 12,
+    fontWeight: "600",
+    marginTop: 18,
+    marginBottom: 8,
   },
-  shade: { flex: 1, backgroundColor: "#20241eb0", justifyContent: "flex-end" },
-  modalScroll: { flexGrow: 1, justifyContent: "flex-end" },
-  card: {
-    backgroundColor: "#f7f7f3",
-    padding: 23,
-    paddingBottom: 32,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
+  input: {
+    minHeight: 46,
+    borderRadius: 14,
+    backgroundColor: palette.surfaceElevated,
+    paddingHorizontal: 14,
+    color: palette.textPrimary,
+    fontSize: 15,
   },
-  close: { position: "absolute", top: 11, right: 15, zIndex: 2, padding: 7 },
-  closeText: { fontSize: 28, color: "#858980" },
-  modalTitle: {
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#292d26",
-    marginTop: 13,
-    marginBottom: 2,
+  primary: {
+    minHeight: 48,
+    borderRadius: 999,
+    backgroundColor: palette.accent,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 20,
   },
-  choiceRow: { flexDirection: "row", gap: 8 },
+  primaryText: { color: palette.onColor, fontWeight: "700", fontSize: 15 },
+  google: {
+    minHeight: 48,
+    borderRadius: 999,
+    backgroundColor: palette.surfaceElevated,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 20,
+  },
+  or: {
+    textAlign: "center",
+    color: palette.textSecondary,
+    fontSize: 12,
+    marginTop: 14,
+  },
+  back: { alignSelf: "flex-start", paddingVertical: 12 },
+  backIconButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: palette.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  link: { color: palette.accent, fontSize: 14, fontWeight: "600" },
+  accountPage: { padding: 20, paddingBottom: 60 },
+  choiceRow: { flexDirection: "row", gap: 10 },
   choice: {
     flex: 1,
-    borderWidth: 1,
-    borderColor: "#e8e7df",
-    borderRadius: 6,
-    backgroundColor: "#fff",
-    padding: 10,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: palette.surfaceElevated,
   },
-  choiceOn: { borderColor: "#84977a", backgroundColor: "#f4f6f0" },
-  choiceTitle: { fontSize: 12, fontWeight: "700", color: "#41463e" },
+  choiceOn: { borderWidth: 1, borderColor: palette.accent },
+  choiceTitle: { color: palette.textPrimary, fontSize: 14, fontWeight: "600" },
   days: { flexDirection: "row", justifyContent: "space-between", gap: 4 },
   day: {
     flex: 1,
-    height: 34,
-    borderWidth: 1,
-    borderColor: "#e4e5dc",
-    borderRadius: 5,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: palette.surfaceElevated,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#fff",
   },
-  dayOn: { backgroundColor: "#e9eee4", borderColor: "#d5dfce" },
-  detail: {
-    backgroundColor: "#f7f7f3",
+  dayOn: { backgroundColor: palette.accent },
+  dayText: { color: palette.textSecondary, fontSize: 10 },
+  dayTextOn: { color: palette.onColor, fontWeight: "700" },
+  shade: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.74)",
+    justifyContent: "flex-end",
+  },
+  shadeCenter: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.74)",
+    justifyContent: "center",
+    padding: 16,
+  },
+  modalScroll: { flexGrow: 1, justifyContent: "flex-end" },
+  card: {
+    backgroundColor: palette.surface,
     padding: 24,
-    margin: 20,
-    borderRadius: 12,
+    paddingBottom: 32,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
   },
+  detail: { backgroundColor: palette.surface, padding: 24, borderRadius: 24 },
+  close: { position: "absolute", top: 14, right: 16, zIndex: 2, padding: 6 },
+  closeText: { color: palette.textSecondary, fontSize: 26, lineHeight: 28 },
   duration: {
-    fontSize: 23,
+    color: palette.textPrimary,
+    fontSize: 24,
     fontWeight: "700",
-    color: "#58614e",
-    marginVertical: 10,
+    marginVertical: 14,
     fontVariant: ["tabular-nums"],
   },
+  timerRow: { flexDirection: "row", gap: 10 },
+  timer: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 999,
+    backgroundColor: palette.surfaceElevated,
+  },
+  timerText: { color: palette.textPrimary, fontSize: 14 },
   delete: { marginTop: 20, paddingVertical: 10 },
+  deleteText: { color: palette.accent, fontWeight: "600" },
+  dangerLabel: {
+    color: palette.textSecondary,
+    fontSize: 11,
+    fontWeight: "600",
+    marginTop: 28,
+  },
+  dangerButton: {
+    minHeight: 44,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: palette.danger,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 10,
+  },
+  dangerButtonText: { color: palette.danger, fontSize: 14, fontWeight: "600" },
+  dangerSolid: { backgroundColor: palette.danger },
+  dangerSolidText: { color: "#FFFFFF", fontSize: 14, fontWeight: "600" },
+  confirmBox: { marginTop: 10 },
+  confirmCancel: { alignSelf: "center", paddingVertical: 12 },
+  deleteError: { color: palette.danger, fontSize: 13, marginTop: 10 },
+  versionText: { color: palette.textSecondary, fontSize: 12, marginTop: 8 },
 });

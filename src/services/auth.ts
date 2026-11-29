@@ -1,6 +1,19 @@
 import * as Linking from "expo-linking";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+export async function deleteAccount(
+  supabase: SupabaseClient | null,
+): Promise<string | null> {
+  if (!supabase) return "Supabase bağlantısı qurulmayıb.";
+  const { data, error: sessionError } = await supabase.auth.getUser();
+  if (sessionError || !data.user)
+    return "Sessiya etibarlı deyil. Yenidən daxil olun.";
+  const { error } = await supabase.rpc("delete_own_account");
+  if (error) return error.message;
+  await supabase.auth.signOut();
+  return null;
+}
+
 export async function consumeAuthUrl(
   authUrl: string,
   supabase: SupabaseClient | null,
@@ -19,6 +32,10 @@ export async function consumeAuthUrl(
 
   if (params.code) {
     return (await supabase.auth.exchangeCodeForSession(params.code)).error;
+  }
+
+  if (parsedUrl.path?.replace(/^\/+/, "") === "auth/callback") {
+    return null;
   }
 
   if (params.access_token && params.refresh_token) {
