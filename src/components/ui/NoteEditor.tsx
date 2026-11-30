@@ -71,13 +71,31 @@ export function NoteEditor({ note, onChange, onDelete, onRestore, onDeletePerman
               editable={!trashed}
             />
           </ScrollView>
-          {!trashed && <View style={styles.swatches}>
-            {NOTE_COLORS.map((color) => (
-              <PressableIcon key={color} label={`Rəng: ${color}`} onPress={() => onChange(note.id, { color })}>
-                <View style={[styles.swatch, { backgroundColor: swatches[color] }, note.color === color && styles.swatchActive]} />
-              </PressableIcon>
-            ))}
-          </View>}
+          {!trashed && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={styles.swatchesScroll}
+              contentContainerStyle={styles.swatches}
+            >
+              {NOTE_COLORS.map((color) => (
+                <PressableIcon
+                  key={color}
+                  label={`Rəng: ${color}`}
+                  onPress={() => onChange(note.id, { color })}
+                >
+                  <View
+                    style={[
+                      styles.swatch,
+                      { backgroundColor: swatches[color] },
+                      note.color === color && styles.swatchActive,
+                    ]}
+                  />
+                </PressableIcon>
+              ))}
+            </ScrollView>
+          )}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </Modal>
@@ -98,7 +116,16 @@ const styles = StyleSheet.create({
   body: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24 },
   title: { fontSize: theme.font.pageTitle, fontWeight: "700", lineHeight: 42, marginBottom: 14 },
   text: { fontSize: theme.font.preview + 1, lineHeight: 24, minHeight: 240 },
-  swatches: { flexDirection: "row", justifyContent: "center", gap: 12, paddingVertical: 18 },
+  swatchesScroll: { flexGrow: 0, flexShrink: 0 },
+  swatches: {
+    flexGrow: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 16,
+  },
   swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: "#3A3A3D" },
   swatchActive: { borderColor: palette.textPrimary, borderWidth: 2 },
 });

@@ -1,12 +1,4 @@
-import {
-  FolderClosed,
-  Inbox,
-  LayoutGrid,
-  ListFilter,
-  Lock,
-  Trash2,
-  UserRound,
-} from "lucide-react-native";
+import { FolderClosed, Inbox, Lock, Settings, Trash2 } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
 import {
   Animated,
@@ -63,8 +55,7 @@ type DrawerPanelProps = {
   onSignup: () => void;
   onSignOut: () => void;
   onAccount: () => void;
-  onSort: () => void;
-  onToggleView: () => void;
+  onSettings: () => void;
 };
 
 export function DrawerPanel({
@@ -80,8 +71,7 @@ export function DrawerPanel({
   onSignup,
   onSignOut,
   onAccount,
-  onSort,
-  onToggleView,
+  onSettings,
 }: DrawerPanelProps) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -131,9 +121,7 @@ export function DrawerPanel({
   }, [mounted, visible, panelWidth, slide, fade]);
 
   const footerActions: DrawerFooterAction[] = [
-    { label: "Sırala", icon: ListFilter, onPress: onSort },
-    { label: "Hesab", icon: UserRound, onPress: onAccount },
-    { label: "Görünüş", icon: LayoutGrid, onPress: onToggleView },
+    { label: "Ayarlar", icon: Settings, onPress: onSettings },
   ];
 
   useEffect(() => {
@@ -148,7 +136,7 @@ export function DrawerPanel({
   if (!mounted) return null;
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { top: insets.top, bottom: insets.bottom }]}>
       <Animated.View
           style={[StyleSheet.absoluteFill, styles.scrim, { opacity: fade }]}
         >
@@ -171,7 +159,7 @@ export function DrawerPanel({
             },
           ]}
         >
-          <DrawerHeader topInset={insets.top} onNew={onNewFolder} />
+          <DrawerHeader onNew={onNewFolder} />
           <ScrollView
             style={styles.scroll}
             contentContainerStyle={styles.scrollContent}
@@ -216,10 +204,8 @@ export function DrawerPanel({
 const styles = StyleSheet.create({
   root: {
     position: "absolute",
-    top: 0,
     left: 0,
     right: 0,
-    bottom: 0,
     zIndex: 50,
     elevation: 50,
   },

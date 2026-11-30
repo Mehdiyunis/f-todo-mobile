@@ -8,5 +8,6 @@ export type Todo = {
   doneDates: string[];
   elapsed: Record<string, number>;
   activeSince?: number;
+  updatedAt?: string;
   owner?: string;
 };

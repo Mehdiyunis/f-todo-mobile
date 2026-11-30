@@ -1,7 +1,8 @@
 import "react-native-url-polyfill/auto";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  Animated,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -14,14 +15,18 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { ArrowLeft } from "lucide-react-native";
+import { ArrowLeft, FilePenLine } from "lucide-react-native";
 import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import * as WebBrowser from "expo-web-browser";
 import Constants from "expo-constants";
 import { BottomBar } from "@/components/ui/BottomBar";
 import { DrawerPanel } from "@/components/ui/Drawer/DrawerPanel";
+import { GoogleIcon } from "@/components/ui/GoogleIcon";
 import { Header } from "@/components/ui/Header";
 import { SidebarToggle } from "@/components/ui/SidebarToggle";
 import { UpdateBanner } from "@/components/ui/UpdateBanner";
@@ -40,10 +45,17 @@ import {
 import { palette, theme } from "@/constants/theme";
 import { APP_VERSION } from "@/constants/version";
 import { useFolders } from "@/hooks/useFolders";
+import { useKeyboardOffset } from "@/hooks/useKeyboardOffset";
+import { useViewSwipe } from "@/hooks/useViewSwipe";
 import { useNotes } from "@/hooks/useNotes";
 import { useTodos } from "@/hooks/useTodos";
+import { newUuid } from "@/utils/id";
 import { supabase as db } from "@/services/supabase";
-import { consumeAuthUrl, deleteAccount as deleteAccountRecord } from "@/services/auth";
+import { configureGoogleSignIn } from "@/services/google-signin";
+import {
+  consumeAuthUrl,
+  deleteAccount as deleteAccountRecord,
+} from "@/services/auth";
 import type { Todo } from "@/types/todo";
 import type { User } from "@supabase/supabase-js";
 
@@ -68,6 +80,9 @@ function TodoScreen() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
+  const messageOpacity = useRef(new Animated.Value(1)).current;
+  const messageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const keyboardOffset = useKeyboardOffset();
   const { todos, ready, save, clear: clearTodos } = useTodos(user, setMessage);
   const {
     notes,
@@ -77,8 +92,12 @@ function TodoScreen() {
     restoreNote,
     deleteNotePermanently,
     clear: clearNotes,
-  } = useNotes();
-  const { folders, addFolder, clear: clearFolders } = useFolders();
+  } = useNotes(user);
+  const noteFolders = useMemo(
+    () => notes.flatMap((note) => (note.folder ? [note.folder] : [])),
+    [notes],
+  );
+  const { folders, addFolder, clear: clearFolders } = useFolders(noteFolders);
 
   const [view, setView] = useState<AppView>("notes");
   const [folder, setFolder] = useState("All");
@@ -98,6 +117,12 @@ function TodoScreen() {
   const [time, setTime] = useState("09:00");
   const [selected, setSelected] = useState<Todo | null>(null);
   const [now, setNow] = useState(Date.now());
+
+  const { slide: swipeSlide, panHandlers } = useViewSwipe({
+    enabled: !account && !drawer && !form && !selected && !editingId,
+    onSwipeLeft: () => setView("tasks"),
+    onSwipeRight: () => setView("notes"),
+  });
 
   const today = new Date();
   const todayKey = keyOf(today);
@@ -167,6 +192,24 @@ function TodoScreen() {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+  useEffect(() => {
+    if (messageTimer.current) clearTimeout(messageTimer.current);
+    if (!message) return;
+    messageOpacity.stopAnimation();
+    messageOpacity.setValue(1);
+    messageTimer.current = setTimeout(() => {
+      Animated.timing(messageOpacity, {
+        toValue: 0,
+        duration: 400,
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) setMessage("");
+      });
+    }, 3000);
+    return () => {
+      if (messageTimer.current) clearTimeout(messageTimer.current);
+    };
+  }, [message, messageOpacity]);
   useEffect(() => {
     if (!db) return;
     db.auth
@@ -265,7 +308,7 @@ function TodoScreen() {
       return;
     }
     const t: Todo = {
-      id: `${Date.now()}-${Math.random()}`,
+      id: newUuid(),
       title: title.trim(),
       createdAt: new Date().toISOString(),
       kind,
@@ -348,6 +391,10 @@ function TodoScreen() {
           return;
         }
         const { GoogleSignin } = googleSignIn;
+        if (!configureGoogleSignIn()) {
+          setMessage("Google girişi konfiqurasiya edilməyib. App-i yeniləyin.");
+          return;
+        }
         await GoogleSignin.hasPlayServices();
         const res = await GoogleSignin.signIn();
         if (res.type === "cancelled") return;
@@ -509,6 +556,14 @@ function TodoScreen() {
         style={s.flex}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
+        {message ? (
+          <Animated.Text
+            style={[s.message, { opacity: messageOpacity }]}
+            pointerEvents="none"
+          >
+            {message}
+          </Animated.Text>
+        ) : null}
         {account ? (
           <ScrollView
             contentContainerStyle={s.accountPage}
@@ -576,7 +631,10 @@ function TodoScreen() {
                   onPress={googleAuth}
                   disabled={googleLoading}
                 >
-                  <Text style={s.primaryText}>Google ilə davam et</Text>
+                  <View style={s.googleRow}>
+                    <GoogleIcon size={18} />
+                    <Text style={s.googleText}>Google ilə davam et</Text>
+                  </View>
                 </Pressable>
                 <Text style={s.or}>və ya e-poçt ilə</Text>
                 {!login && (
@@ -622,29 +680,44 @@ function TodoScreen() {
                       : "Hesabın var? Daxil ol"}
                   </Text>
                 </Pressable>
-                {message ? <Text style={s.message}>{message}</Text> : null}
               </>
             )}
           </ScrollView>
         ) : (
-          <>
-            {message ? <Text style={s.message}>{message}</Text> : null}
+          <Animated.View
+            style={[s.flex, { transform: [{ translateX: swipeSlide }] }]}
+            {...panHandlers}
+          >
             {view === "notes" ? (
               <ScrollView
                 style={s.scroll}
-                contentContainerStyle={s.notesContent}
+                contentContainerStyle={[
+                  s.notesContent,
+                  visibleNotes.length === 0 && s.notesContentEmpty,
+                ]}
                 keyboardShouldPersistTaps="handled"
               >
                 <Text style={s.pageTitle}>{folder}</Text>
-                <MasonryGrid listView={!gridView}>
-                  {visibleNotes.map((note) => (
-                    <NoteCard
-                      key={note.id}
-                      note={note}
-                      onOpen={(n) => setEditingId(n.id)}
+                {visibleNotes.length === 0 ? (
+                  <View style={s.emptyState}>
+                    <FilePenLine
+                      size={80}
+                      color={palette.textSecondary}
+                      strokeWidth={1}
                     />
-                  ))}
-                </MasonryGrid>
+                    <Text style={s.emptyText}>Bu qovluq boşdur</Text>
+                  </View>
+                ) : (
+                  <MasonryGrid listView={!gridView}>
+                    {visibleNotes.map((note) => (
+                      <NoteCard
+                        key={note.id}
+                        note={note}
+                        onOpen={(n) => setEditingId(n.id)}
+                      />
+                    ))}
+                  </MasonryGrid>
+                )}
               </ScrollView>
             ) : (
               <TasksView
@@ -670,7 +743,7 @@ function TodoScreen() {
               onCreate={handleCreate}
               createLabel={view === "notes" ? "Yeni qeyd" : "Yeni tapşırıq"}
             />
-          </>
+          </Animated.View>
         )}
       </KeyboardAvoidingView>
 
@@ -708,14 +781,7 @@ function TodoScreen() {
           setAccount(true);
           setDrawer(false);
         }}
-        onSort={() => {
-          setSortAlphabetical(!sortAlphabetical);
-          setDrawer(false);
-        }}
-        onToggleView={() => {
-          setGridView(!gridView);
-          setDrawer(false);
-        }}
+        onSettings={() => {}}
       />
 
       <NoteEditor
@@ -724,7 +790,15 @@ function TodoScreen() {
         onDelete={deleteNoteRecord}
         onRestore={restoreNote}
         onDeletePermanently={deleteNotePermanently}
-        onClose={() => setEditingId(null)}
+        onClose={() => {
+          if (
+            editingNote &&
+            (!editingNote.title.trim() || !editingNote.body.trim())
+          ) {
+            deleteNotePermanently(editingNote.id);
+          }
+          setEditingId(null);
+        }}
       />
 
       <Modal
@@ -733,10 +807,7 @@ function TodoScreen() {
         animationType="slide"
         onRequestClose={() => setForm(false)}
       >
-        <KeyboardAvoidingView
-          style={s.shade}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-        >
+        <View style={[s.shade, { paddingBottom: keyboardOffset }]}>
           <ScrollView
             contentContainerStyle={s.modalScroll}
             keyboardShouldPersistTaps="handled"
@@ -813,7 +884,7 @@ function TodoScreen() {
               </Pressable>
             </View>
           </ScrollView>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
 
       <Modal
@@ -895,11 +966,30 @@ export default TodoScreen;
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: palette.background },
   flex: { flex: 1 },
-  sidebarToggle: { position: "absolute", left: 15, width: 48, height: 48, zIndex: 100, elevation: 100 },
+  sidebarToggle: {
+    position: "absolute",
+    left: 15,
+    width: 48,
+    height: 48,
+    zIndex: 100,
+    elevation: 100,
+  },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   loadingLogo: { width: 88, height: 88, marginBottom: 18 },
   scroll: { flex: 1 },
   notesContent: { paddingHorizontal: theme.spacing.screen, paddingBottom: 132 },
+  notesContentEmpty: { flexGrow: 1 },
+  emptyState: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingBottom: 80,
+    gap: 14,
+  },
+  emptyText: {
+    color: palette.textSecondary,
+    fontSize: 15,
+  },
   pageTitle: {
     color: palette.textPrimary,
     fontSize: 22,
@@ -920,12 +1010,16 @@ const s = StyleSheet.create({
     lineHeight: 20,
   },
   message: {
+    position: "absolute",
+    top: 12,
+    left: 16,
+    right: 16,
+    zIndex: 200,
+    elevation: 200,
     color: palette.textPrimary,
     backgroundColor: palette.surfaceElevated,
     padding: 12,
     borderRadius: 14,
-    marginHorizontal: 16,
-    marginTop: 8,
     fontSize: 13,
   },
   label: {
@@ -955,11 +1049,17 @@ const s = StyleSheet.create({
   google: {
     minHeight: 48,
     borderRadius: 999,
-    backgroundColor: palette.surfaceElevated,
+    backgroundColor: "#4285F4",
     alignItems: "center",
     justifyContent: "center",
     marginTop: 20,
   },
+  googleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  googleText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
   or: {
     textAlign: "center",
     color: palette.textSecondary,

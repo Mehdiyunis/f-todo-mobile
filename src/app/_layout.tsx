@@ -4,18 +4,11 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import Constants from "expo-constants";
 import { useEffect } from "react";
 import { useRouter } from "expo-router";
+import { configureGoogleSignIn } from "@/services/google-signin";
 import { supabase } from "@/services/supabase";
 import * as WebBrowser from "expo-web-browser";
 
-const isExpoGo = Constants.appOwnership === "expo";
-const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
-if (!isExpoGo && webClientId) {
-  try {
-    require("@react-native-google-signin/google-signin").GoogleSignin.configure({ webClientId });
-  } catch (error) {
-    console.warn("Native Google Sign-In is unavailable in this runtime:", error);
-  }
-}
+if (Constants.appOwnership !== "expo") configureGoogleSignIn();
 WebBrowser.maybeCompleteAuthSession();
 
 export default function RootLayout() {

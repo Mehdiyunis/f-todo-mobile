@@ -11,7 +11,7 @@ npm start
 
 Supabase istəyə bağlıdır. `.env.example` faylını `.env` kimi kopyalayıb yalnız Supabase **Project URL** və **publishable/anon** açarını daxil edin. `service_role` açarını heç vaxt tətbiqə və ya `EXPO_PUBLIC_*` dəyişəninə qoymayın: bu dəyişənlər mobil tətbiqə daxil edilir. Açar əlavə etdikdən sonra Expo serverini yenidən başladın.
 
-Supabase-də `todos` cədvəli üçün Row Level Security (RLS) aktiv olmalı, `user_id = auth.uid()` şərti ilə SELECT, INSERT, UPDATE və DELETE siyasətləri yaradılmalıdır. Mobil tətbiqdəki anon açar ictimai sayılır; məlumatları RLS qoruyur.
+Supabase-də `todos` cədvəli üçün Row Level Security (RLS) aktiv olmalı, `user_id = auth.uid()` şərti ilə SELECT, INSERT, UPDATE və DELETE siyasətləri yaradılmalıdır. Mobil tətbiqdəki anon açar ictimai sayılır; məlumatları RLS qoruyur. `updated_at` sütunu və eyni RLS qaydaları veb layihəsindəki `supabase/schema.sql` ilə də qurulur; hər iki tətbiq bu cədvəli son dəyişiklik qalib qaydası ilə sinxronlaşdırır.
 
 ## Android telefona quraşdırma
 

@@ -18,4 +18,5 @@ export type Note = {
   folder?: string;
   deletedAt?: string;
   updatedAt: string;
+  owner?: string;
 };
